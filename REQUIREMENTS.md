@@ -193,107 +193,75 @@ Docs
 
 ---
 
-## 4. Classification logic
+## 4. Classification logic (Live vs. Scheduled)
 
-For each ETA row:
-
-```
-remark = rmk_en + rmk_tc + rmk
-scheduled = remark matches /cycle|scheduled|時段|班次|timetable/i
-mins = round((parse(eta) - now) / 60000)
-age = now - parse(data_timestamp)
-
-if eta empty and scheduled -> SCHEDULED
-if eta empty -> UNCERTAIN
-if scheduled -> SCHEDULED
-if age > 120s -> STALE
-else -> LIVE
-```
+- **KMB (`data.etabus.gov.hk`)**: Exposes native `"Scheduled Bus"` / `"原定班次"` in `rmk_en` / `rmk_tc` for timetable slots and `""` for live GPS-tracked buses.
+- **Citybus (`rt.data.gov.hk/v2/transport/citybus/eta`)**: Does **not** expose a boolean GPS flag or `"Scheduled Bus"` remark in its public open-data API (`rmk_en` is `""` for both en-route and un-departed scheduled trips). To differentiate Live vs. Scheduled reliably:
+  1. **Terminus Cross-Check (instant on first load)**: Fetch `E11S` at **Mun Tung Estate (`003566`, seq 1)** alongside **Ying Hei Road (`003443`, seq 9)**. Un-departed scheduled trips still appear at `003566` and match `003443` within the `[6, 22]` min run-time envelope → labeled **Scheduled** (`At Mun Tung · departs HH:MM`). Buses earlier than the first terminus departure have already departed Mun Tung → labeled **Live** (`Departed Mun Tung · en route`).
+  2. **ETA Drift Tracking (across ~60s `data_timestamp` ticks)**: GPS-tracked Citybus trips recalculate ETA seconds between updates (`drifted = true` → **Live**), whereas scheduled trips stay frozen to the exact second (`frozenPolls >= 1` → **Scheduled**).
+  3. Any remark matching `/cycle|scheduled|時段|班次|timetable|原定/i` is always **Scheduled**; `dataAge > 120s` is **Stale**.
 
 Empty `data` array is not “scheduled”. Combine it with the service calendar:
 
-- E11S: Monday–Friday 06:20–08:20 at Ying Hei Road.
-- If empty inside that window → “No vehicle reporting yet”.
-- If empty outside that window → “No service”.
+- E11S: Monday–Friday 06:20–08:25 at Ying Hei Road.
+- If empty inside that window → “Inside weekday window — waiting for vehicle ping”.
+- If empty outside that window → “Outside E11S morning peak hours” / “No E11S service on weekends”.
 
 Never invent an arrival from a printed timetable and label it live.
 
 ---
 
-## 5. Nearby-stop logic
+## 5. Nearby-stop backup logic
 
-1. Render tabs for the five poles in section 2.
-2. On select, call `GET /v1/transport/batch/stop-eta/CTB/{stop_id}`.
-3. Show up to 8 soonest rows, each with route, destination, minutes, live/scheduled chip.
-4. Prefetch the other poles in the background so tab switches are instant.
-5. Default selected tab: The Visionary `003454` (S56 lives here; home pole is often empty).
-
-S56 is a daily circular. It is the route that should populate The Visionary on weekends when E11S is dead.
+1. Rendered in a collapsed `<details>` backup panel at the bottom so the main board stays focused on `E11S → WHC`.
+2. Loads on demand when expanded: calls `GET /v1/transport/batch/stop-eta/CTB/{stop_id}` for the 5 poles plus KMB `E32A` at The Visionary (`CC57C2DF592993CB` / `2AA862C9E7E497EE`).
+3. Default selected tab: The Visionary `003454`.
 
 ---
 
-## 6. Weekday connection mapper
+## 6. Weekday connection mapper & 3-tier travel-time estimator
 
-Commuter path
-
-```
-Ying Hei 003443  --E11S-->  WHC BBI 001629
-                         wait / walk 3–8 min
-                         --960X / 968X / 960B / 982C / 955-->
-                         North Point Government Primary School
-```
-
-### Published windows (weekday only)
-
-These are planning envelopes, not official GTFS. Live ETA overrides them when present.
-
-| Route | Operator | Useful direction | Approximate WHC window |
-|---|---|---|---|
-| E11S | CTB | Mun Tung → Tin Hau | 07:05–08:40 at WHC |
-| 960X | KMB | Hung Shui Kiu → Quarry Bay | 06:40–09:20 |
-| 968X | KMB | Yuen Long → Quarry Bay | 07:10–09:10 |
-| 960B | KMB | Kin Sang → Quarry Bay | 07:00–09:20 |
-| 955 | CTB | Ching Tin → Sai Wan Ho | 07:00–09:30 |
-| 982C | CTB | Shek Mun → Sai Wan Ho | 07:00–09:00 |
-
-Saturday, Sunday, public holiday: mark every connector **Weekend / off**. Do not suggest a transfer.
-
-### Live matching algorithm
+Commuter path:
 
 ```
-e11s_whc = first live E11S ETA at CTB 001629
-ready_at = e11s_whc.eta + interchange_walk   # default 5 min
-
-for each connector:
-  next = first live ETA at that connector’s WHC stop
-  if weekend: OFF
-  else if next and e11s_whc:
-      if next.eta >= ready_at: POSSIBLE (slack = next.eta - ready_at)
-      else: TIGHT / MISS
-  else if next and inside window: LIVE (no E11S pairing yet)
-  else if inside window: IN WINDOW, no vehicle
-  else: OFF WINDOW
+Mun Tung 003566 --E11S--> Ying Hei 003443 --E11S--> Lantau Link 001854 --E11S--> WHC BBI 001629
+                                                                                   walk 1–8 min (default 3 min)
+                                                                                   --960X / 968X / 960B / 955 / 982C-->
+                                                                                   North Point Government Primary School
 ```
 
-Optional extra: also fetch school-stop ETA (`001267` / `85CACCFD0C731C5B`) to show “minutes after boarding”. Not required for v1.
+### 3-Tier E11S Travel-Time Estimator (`003443 → 001629`)
 
-Interchange walk is user-configurable (3 / 5 / 8 min) because CTB and KMB poles at WHC are not the same physical kiosk.
+For any selected E11S bus `t_home` at `003443`:
+
+1. **Tier 1 — Direct E11S Trip Pairing**: Match `t_home` to an E11S ETA at WHC `001629` where `t_whc - t_home` falls in `[20, 48]` min. Uses Citybus's live arrival prediction for that exact bus (never an earlier already-passed bus).
+2. **Tier 2 — Live Corridor Calibration**: Measure live `Lantau Link (001854) → WHC (001629)` delta (`[10, 26]` min) from active `E11S`, `E11A`, or `E11B` highway runs, plus Leg 1 (`003443 → 001854`, calibrated from E11S or default `12 min`).
+3. **Tier 3 — Editable Baseline Fallback**: User-configurable baseline ride time (default `32 min`, `22–40 min`, saved in `localStorage`).
+
+In Stage 2 (**Already on E11S**), the user selects an incoming E11S directly from WHC `001629` ETAs.
+
+### Connection Matching & Boarding Spots
+
+- `readyAt = whcArrival + xferWalk` (default `1 min`).
+- Inspect **all** returned ETAs (up to 3) for each of the 5 routes:
+  - First ETA `>= readyAt` → **Catchable** (display wait time after alighting + slack after walk).
+  - ETA in `[whcArrival, readyAt)` with no later ETA → **Tight**.
+  - Live ETAs exist but all precede `whcArrival` → **Later bus (beyond live feed)** with typical peak headway.
+  - Weekend → **Weekend** (weekday-only peak routes).
+- Highlight the soonest catchable bus across all 5 routes in a **Best Catch** callout with its **WHC boarding spot**.
+- Group routes by operator (**KMB**: `960X`, `968X`, `960B`; **Citybus**: `955`, `982C`) with editable group and per-route spot tags stored in `localStorage`.
 
 ---
 
 ## 7. UI requirements
 
-1. Hero: next E11S minutes at `003443`, live chip, clock time, destination.
-2. “Leave home by” = first E11S minutes − walk-to-stop.
-3. E11S list (max 3).
-4. Nearby stop tabs + live list.
-5. WHC connection cards for the five routes with Possible / Tight / Weekend labels.
-6. Notify at 3 minutes via the Notification API only while the tab is open. GitHub Pages cannot do true Web Push.
-7. Poll 15s when visible; pause when hidden.
-8. English copy only.
-9. Footer cites DATA.GOV.HK / Citybus / KMB and prints stop IDs.
-
-Empty Saturday state must stay honest for E11S and the connectors, while nearby poles still show S56 / E11A / E21D.
+1. Compact header with route badge, live HKT clock, mode selector (`Live · E11S`, `Live Proxy · E11B`, `Demo · Mon 07:35`), and refresh button.
+2. Two-stage toggle: **1. Catching E11S** (3 selectable E11S departure cards with Live/Scheduled badges) and **2. Already on E11S** (incoming WHC buses). No hero mega-counter or "leave home by" banner.
+3. Journey Projection Strip showing departure → travel time & tier badge → WHC arrival → ready-to-board time.
+4. Best Catch banner + operator-grouped WHC connection cards with inline editable boarding spot labels.
+5. Collapsed Backup Nearest Stops drawer.
+6. Optional 3-minute Notification API alert; 15s polling while visible, paused when hidden.
+7. English copy only; footer cites DATA.GOV.HK / Citybus / KMB and explains Live vs. Scheduled inference.
 
 ---
 

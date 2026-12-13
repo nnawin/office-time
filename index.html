@@ -3,111 +3,166 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-   <meta name="theme-color" content="#0B1B2B" />
-   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://rt.data.gov.hk https://data.etabus.gov.hk; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://fonts.googleapis.com; img-src 'self' data:;">
-  <meta name="description" content="Live E11S board for Ying Hei Road, nearby Tung Chung North stops, and Western Harbour Tunnel connections." />
-  <title>Century Link Board · E11S Ying Hei Road</title>
+  <meta name="theme-color" content="#0B1B2B" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://rt.data.gov.hk https://data.etabus.gov.hk; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://fonts.googleapis.com; img-src 'self' data:;" />
+  <meta name="description" content="Morning commute board for Citybus E11S from Century Link (Ying Hei Road) with live vs scheduled tracking and Western Harbour Crossing BBI connection mapping." />
+  <title>Century Link Board · E11S → WHC Commute</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
+
   <header class="top">
     <div class="brand">
-      <span class="lozenge">E11S</span>
+      <span class="lozenge" id="routeBadge">E11S</span>
       <div class="brand-text">
-        <p class="kicker">Tung Chung North · Ying Hei Road</p>
-        <h1>Century Link Board</h1>
+        <p class="kicker" id="routeKicker">Century Link · Ying Hei Rd (003443)</p>
+        <h1>Morning Commute Board</h1>
       </div>
     </div>
-    <div class="clock" id="clock">--:--:--</div>
+    <div class="top-right">
+      <div class="clock" id="clock">--:--:--</div>
+      <div class="top-controls">
+        <select id="modeSelect" class="pill-select" aria-label="Data mode">
+          <option value="live">Live · E11S</option>
+          <option value="proxy">Live Proxy · E11B</option>
+          <option value="demo">Demo · Mon 07:35</option>
+        </select>
+        <button type="button" class="icon-btn" id="refreshBtn" title="Refresh now" aria-label="Refresh now">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+      </div>
+    </div>
   </header>
 
   <main>
-    <section class="hero" aria-live="polite">
-      <p class="dest">Next E11S at Century Link, Ying Hei Road → Tin Hau Station</p>
-      <p class="status-chip" id="statusChip">…</p>
-      <div class="mega" id="mega">
-        <span class="mega-num" id="megaNum">—</span>
-        <span class="mega-unit">min</span>
-      </div>
-      <p class="hero-sub" id="heroSub">Fetching Citybus live ETA…</p>
-      <p class="leave-by" id="leaveBy" hidden></p>
-    </section>
+    <div class="mode-banner" id="modeBanner" hidden></div>
 
-    <section class="board">
-      <div class="board-head">
-        <h2>E11S at this stop</h2>
+    <!-- Commute Stage Switcher -->
+    <div class="stage-bar" role="tablist" aria-label="Commute stage">
+      <button type="button" class="stage-btn active" id="stageHomeBtn" role="tab" aria-selected="true">
+        <span class="stage-title" id="stageHomeTitle">1. Catching E11S</span>
+        <span class="stage-sub" id="stageHomeSub">Pick a bus at Ying Hei Rd</span>
+      </button>
+      <button type="button" class="stage-btn" id="stageOnboardBtn" role="tab" aria-selected="false">
+        <span class="stage-title" id="stageOnboardTitle">2. Already on E11S</span>
+        <span class="stage-sub">Approaching WHC BBI</span>
+      </button>
+    </div>
+
+    <!-- Section 1: E11S Options (3 Bus Cards or On-Bus WHC Incoming) -->
+    <section class="panel" id="e11sPanel" aria-live="polite">
+      <div class="panel-head">
+        <div>
+          <h2 id="e11sHeading">Next 3 E11S at Ying Hei Road</h2>
+          <p class="panel-sub" id="e11sSub">Tap a departure to preview its Western Harbour Crossing connections</p>
+        </div>
         <p class="freshness" id="freshness">—</p>
       </div>
-      <ol class="rows" id="e11sRows"></ol>
-    </section>
 
-    <section class="board">
-      <div class="board-head">
-        <h2>Nearest stops</h2>
-        <p class="freshness">Live Citybus arrivals around Ying Hei Road</p>
+      <div class="bus-grid" id="busGrid"></div>
+      <div class="detect-legend" id="detectLegend">
+        <span class="legend-item"><span class="dot live"></span><strong>Live</strong> = departed Mun Tung / GPS updating</span>
+        <span class="legend-item"><span class="dot scheduled"></span><strong>Scheduled</strong> = still at Mun Tung terminus (timetable)</span>
       </div>
-      <div class="tabs" id="nearbyTabs"></div>
-      <ol class="rows" id="nearbyRows"></ol>
     </section>
 
-    <section class="board">
-      <div class="board-head">
-        <h2>WHC connection · North Point school</h2>
-        <p class="freshness" id="whcFresh">Alight E11S at Western Harbour Crossing BBI</p>
+    <!-- Section 2: WHC BBI Connection Mapper -->
+    <section class="panel" id="whcPanel" aria-live="polite">
+      <div class="panel-head">
+        <div>
+          <h2 id="whcHeading">WHC BBI Connections → North Point School</h2>
+          <p class="panel-sub" id="whcSub">Filtered for when your selected bus reaches Western Harbour Crossing</p>
+        </div>
+        <button type="button" class="ghost sm" id="editSpotsBtn">Edit spots</button>
       </div>
-      <p class="hint">
-        Weekday morning path: E11S at Ying Hei Road → Lantau Link →
-        <strong>Western Harbour Crossing Bus-Bus Interchange</strong> →
-        960X / 968X / 960B / 982C / 955 →
-        <strong>North Point Government Primary School, King’s Road</strong>
-        (the stop these routes actually serve).
-      </p>
-      <div class="conn-meta" id="connMeta">Estimating E11S arrival at the tunnel…</div>
-      <div class="conn-table" id="connTable"></div>
+
+      <!-- Journey Projection Strip -->
+      <div class="journey-strip" id="journeyStrip"></div>
+
+      <!-- Best Catch Recommendation Callout -->
+      <div class="best-catch" id="bestCatch" hidden></div>
+
+      <!-- Inline Spot Tag Editor Drawer -->
+      <div class="spot-editor" id="spotEditor" hidden>
+        <div class="spot-editor-head">
+          <h3>Custom WHC BBI Boarding Spot Labels</h3>
+          <p>Saved in your browser so you know exactly where to stand for each bus.</p>
+        </div>
+        <div class="spot-fields" id="spotFields"></div>
+        <div class="spot-actions">
+          <button type="button" class="ghost sm" id="resetSpotsBtn">Reset defaults</button>
+          <button type="button" class="primary sm" id="saveSpotsBtn">Done</button>
+        </div>
+      </div>
+
+      <!-- Grouped Connection Cards (KMB vs Citybus) -->
+      <div class="conn-groups" id="connGroups"></div>
     </section>
 
-    <section class="controls">
-      <label>
-        <span>Walk to Ying Hei Road</span>
-        <select id="walkMins">
-          <option value="0">0 min</option>
-          <option value="2">2 min</option>
-          <option value="4" selected>4 min</option>
-          <option value="6">6 min</option>
-          <option value="8">8 min</option>
-          <option value="10">10 min</option>
-        </select>
-      </label>
-      <label>
-        <span>WHC interchange walk</span>
-        <select id="xferMins">
-          <option value="3">3 min</option>
-          <option value="5" selected>5 min</option>
-          <option value="8">8 min</option>
-        </select>
-      </label>
-      <button type="button" class="ghost" id="notifyBtn">Notify at 3 min</button>
-      <button type="button" class="ghost" id="refreshBtn">Refresh now</button>
+    <!-- Settings Strip -->
+    <section class="panel compact">
+      <div class="controls">
+        <label class="ctrl">
+          <span>Baseline E11S ride (fallback)</span>
+          <select id="baselineMins">
+            <option value="22">22 min</option>
+            <option value="24">24 min</option>
+            <option value="26">26 min</option>
+            <option value="28">28 min</option>
+            <option value="30">30 min</option>
+            <option value="32" selected>32 min</option>
+            <option value="34">34 min</option>
+            <option value="36">36 min</option>
+            <option value="40">40 min</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>WHC walk buffer</span>
+          <select id="xferMins">
+            <option value="1" selected>1 min</option>
+            <option value="2">2 min</option>
+            <option value="3">3 min</option>
+            <option value="5">5 min</option>
+            <option value="8">8 min</option>
+          </select>
+        </label>
+        <div class="ctrl-actions">
+          <button type="button" class="ghost" id="notifyBtn">Alert at 3 min</button>
+        </div>
+      </div>
     </section>
 
-    <section class="note">
-      <p>E11S runs Monday–Friday mornings only. Saturday and Sunday emptiness at Century Link is expected. Nearby poles such as Caribbean Coast and The Visionary still have all-day routes like S56, E11A and E21D.</p>
-    </section>
+    <!-- Collapsed Backup: Nearest Stops -->
+    <details class="panel backup" id="nearbyDetails">
+      <summary class="backup-summary">
+        <div>
+          <h2>Backup: Nearest Tung Chung Stops</h2>
+          <p class="panel-sub">All-day routes around Ying Hei Rd (S56, E32A, E11A, E21D)</p>
+        </div>
+        <span class="chevron" aria-hidden="true">▾</span>
+      </summary>
+      <div class="backup-body">
+        <div class="tabs" id="nearbyTabs"></div>
+        <ol class="rows" id="nearbyRows"></ol>
+      </div>
+    </details>
   </main>
 
   <footer>
     <p>
-      Live data from Citybus and KMB via
-      <a href="https://data.gov.hk/en-data/dataset/ctb-eta-transport-realtime-eta" rel="noreferrer">DATA.GOV.HK</a>
-      · Home stop <code>003443</code>
+      Live feeds via <a href="https://data.gov.hk/en-data/dataset/ctb-eta-transport-realtime-eta" rel="noreferrer">DATA.GOV.HK</a>
+      (Citybus v2 &amp; KMB ETA) · Terminus <code>003566</code> → Ying Hei <code>003443</code> → Lantau Link <code>001854</code> → WHC <code>001629</code> / <code>E18D73287340B634</code>
     </p>
-    <p class="fine">Estimates move with traffic. Connection advice is a best-effort overlay of live ETAs plus published weekday windows — not a guarantee you will make the interchange.</p>
+    <p class="fine">
+      Citybus open data omits an explicit GPS flag; Live vs. Scheduled status is inferred by cross-checking Mun Tung Estate terminus departures and tracking ETA second drift across refreshes. KMB provides native Scheduled Bus remarks.
+    </p>
   </footer>
 
   <script src="./app.js"></script>
